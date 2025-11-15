@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sign ⇄ Text ⇄ Voice — Translator</title>
+  <style>
+    :root{
+      --glass: rgba(255,255,255,0.08);
+      --accent1: #ff7a18;
+      --accent2: #af002d;
+      --accent3: #5ee7df;
+      --card-bg: rgba(255,255,255,0.06);
+      --muted: rgba(255,255,255,0.7);
+      --glass-2: rgba(255,255,255,0.03);
+    }
+    *{box-sizing:border-box;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    html,body{height:100%;margin:0}
+    body{
+      background: linear-gradient(135deg,var(--accent1),var(--accent3) 50%,var(--accent2));
+      color:white;
+      display:flex;align-items:center;justify-content:center;padding:24px;
+    }
+    .app{
+      width:100%;max-width:1100px;background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,0.35);overflow:hidden;border:1px solid rgba(255,255,255,0.06)
+    }
+    header{display:flex;align-items:center;gap:16px;padding:18px 24px;background:linear-gradient(90deg, rgba(255,255,255,0.03), rgba(0,0,0,0.03));}
+    header h1{margin:0;font-size:20px}
+    .login-area{margin-left:auto}
+
+    .cols{display:grid;grid-template-columns:420px 1fr;gap:18px;padding:20px}
+    .card{background:var(--card-bg);padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,0.03)}
+    .big{padding:20px}
+    .controls{display:flex;gap:10px;flex-wrap:wrap}
+    button{background:linear-gradient(90deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));border:1px solid rgba(255,255,255,0.06);color:white;padding:8px 12px;border-radius:10px;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,#ffffff15,#00000010);font-weight:600}
+    .muted{color:var(--muted);font-size:13px}
+    .video-wrap{position:relative;border-radius:10px;overflow:hidden}
+    video,canvas{width:100%;height:auto;display:block}
+    .output{font-size:28px;font-weight:700;margin-top:12px;min-height:36px}
+    .small{font-size:13px}
+    .tabbar{display:flex;gap:8px;margin-bottom:12px}
+    input[type=text],select{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:white}
+    .login-panel{display:flex;gap:8px;align-items:center}
+
+    /* responsive */
+    @media (max-width:900px){
+      .cols{grid-template-columns:1fr;}
+    }
+    .sign-preview{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .sign-preview img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,0.06)}
+    .templates{max-height:120px;overflow:auto;margin-top:8px}
+    .label-chip{background:var(--glass-2);padding:6px 8px;border-radius:8px;margin-right:6px;display:inline-block}
+    footer{padding:12px 20px;text-align:center;font-size:13px;color:rgba(255,255,255,0.8)}
+    
+    /* New styles for sign sequence display */
+    .sign-sequence{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    .sign-sequence img{width:100px;height:100px;object-fit:contain;background:var(--glass-2);border-radius:8px;border:1px solid rgba(255,255,255,0.1)}
+    .sign-sequence .placeholder{width:100px;height:100px;display:flex;align-items:center;justify-content:center;background:var(--glass-2);border-radius:8px;border:1px solid rgba(255,255,255,0.1)}
+  </style>
+  <!-- MediaPipe Hands (for landmark detection) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><rect rx='8' width='36' height='36' fill='%23ffffff10'/><text x='50%' y='60%' font-size='18' text-anchor='middle' fill='white' font-family='Arial'>SV</text></svg>" alt="logo" style="width:36px;height:36px;border-radius:8px;">
+      <h1>Sign ⇄ Text ⇄ Voice — Translator (Demo)</h1>
+      <div class="login-area">
+        <div id="loginView" class="login-panel">
+          <input id="username" type="text" placeholder="Username" />
+          <input id="password" type="password" placeholder="Password" />
+          <button id="loginBtn" class="primary">Login</button>
+        </div>
+        <div id="userView" style="display:none;align-items:center;gap:8px">
+          <span id="whoami" class="muted"></span>
+          <button id="logoutBtn">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="cols">
+      <div class="card">
+        <div class="tabbar">
+          <button data-tab="camera" class="tab active">Sign → Text/Voice</button>
+          <button data-tab="mic" class="tab">Voice → Text/Sign</button>
+          <button data-tab="text" class="tab">Text → Voice/Sign</button>
+        </div>
+
+        <div id="cameraTab" class="tabcontent big">
+          <div class="video-wrap card">
+            <video id="video" autoplay playsinline></video>
+            <canvas id="overlay"></canvas>
+          </div>
+          <div style="margin-top:10px">
+            <div class="controls">
+              <button id="startCam">Start Camera</button>
+              <button id="stopCam">Stop Camera</button>
+              <button id="recordTemplate">Record Template (for current label)</button>
+              <input id="templateLabel" type="text" placeholder="Label (e.g. HELLO or A)" style="min-width:140px" />
+              <button id="clearTemplates">Clear Templates</button>
+              <button id="classifyToggle">Start Auto-Classify</button>
+              <button id="sayDetected">Speak Detected</button>
+            </div>
+            <div class="small muted">Tip: You can record a few samples per label to teach the app custom signs. Keep the hand within the camera view.</div>
+            <div class="output" id="detectedSign">—</div>
+            <div class="templates" id="templateList"></div>
+          </div>
+        </div>
+
+        <div id="micTab" class="tabcontent big" style="display:none">
+          <div class="card">
+            <div class="controls">
+              <button id="startRec">Start Speech→Text</button>
+              <button id="stopRec">Stop</button>
+              <button id="speakFromSpeech">Speak Text</button>
+              <button id="speechToSignBtn">Text→Sign</button>
+            </div>
+            <div style="margin-top:10px">
+              <div class="muted small">Speech recognition uses your browser's Web Speech API — give mic permission.</div>
+              <div class="output" id="speechOutput">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="textTab" class="tabcontent big" style="display:none">
+          <div class="card">
+            <textarea id="typedText" rows="4" style="width:100%;background:transparent;color:white;border-radius:8px;padding:8px;border:1px solid rgba(255,255,255,0.06)"></textarea>
+            <div class="controls" style="margin-top:8px">
+              <button id="speakTextBtn">Speak</button>
+              <button id="textToSignBtn">Show Sign</button>
+              <input id="delayMs" type="text" placeholder="ms per char (200)" style="width:120px" />
+            </div>
+            <div class="sign-sequence" id="signSequence"></div>
+            <div style="margin-top:8px">
+              <div class="muted small">You can upload sign images for characters/words below to visually map text → sign.</div>
+              <input type="file" id="uploadSign" accept="image/*" />
+              <input id="uploadLabel" type="text" placeholder="Label for uploaded image (e.g. A or HELLO)" />
+              <button id="saveUpload">Save Sign Image</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="card">
+        <h3>Templates & Sign Images</h3>
+        <div class="muted small">Saved templates and sign images are stored in your browser's localStorage — they stay on your device.</div>
+        <div style="margin-top:12px">
+          <h4>Saved Sign Images</h4>
+          <div id="savedSignArea" class="sign-preview"></div>
+        </div>
+        <div style="margin-top:12px">
+          <h4>Tools</h4>
+          <div class="controls">
+            <button id="exportData">Export Setup (JSON)</button>
+            <button id="importData">Import Setup</button>
+            <input type="file" id="importFile" accept="application/json" style="display:none"/>
+            <button id="resetAll">Reset All</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>Local demo • Works best in Chromium-based browsers. No server required. Allow camera & mic when asked.</footer>
+  </div>
+
+  <script>
+  // --------- Simple client auth (not secure) ----------
+  const loginView = document.getElementById('loginView');
+  const userView = document.getElementById('userView');
+  const whoami = document.getElementById('whoami');
+  function updateAuth(){
+    const user = localStorage.getItem('sv_user');
+    if(user){
+      loginView.style.display='none'; userView.style.display='flex'; whoami.textContent = user;
+    } else { loginView.style.display='flex'; userView.style.display='none'; }
+  }
+  document.getElementById('loginBtn').onclick = ()=>{
+    const u=document.getElementById('username').value.trim(); const p=document.getElementById('password').value;
+    if(!u||!p){alert('enter username & password (demo)');return}
+    localStorage.setItem('sv_user',u); updateAuth();
+  }
+  document.getElementById('logoutBtn').onclick = ()=>{localStorage.removeItem('sv_user'); updateAuth();}
+  updateAuth();
+
+  // --------- Tabs ----------
+  document.querySelectorAll('.tab').forEach(btn=>btn.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.tabcontent').forEach(t=>t.style.display='none');
+    document.getElementById(btn.dataset.tab+'Tab').style.display='block';
+  }));
+
+  // --------- Speech (Text ↔ Voice) ---------
+  const synth = window.speechSynthesis;
+  function speak(text){ if(!text) return; const u=new SpeechSynthesisUtterance(text); synth.cancel(); synth.speak(u); }
+  document.getElementById('speakTextBtn').addEventListener('click', ()=>speak(document.getElementById('typedText').value));
+
+  // --------- Speech Recognition (Voice -> Text) ----------
+  let recog=null; let recognizing=false;
+  const speechOutput = document.getElementById('speechOutput');
+  if(window.SpeechRecognition||window.webkitSpeechRecognition){
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recog = new SR(); recog.lang='en-US'; recog.interimResults=false; recog.maxAlternatives=1;
+    recog.onresult = (e)=>{ const t = e.results[0][0].transcript; speechOutput.textContent=t; document.getElementById('typedText').value=t; }
+    recog.onend = ()=>{recognizing=false;}
+  } else {
+    document.getElementById('startRec').disabled=true; document.getElementById('stopRec').disabled=true; speechOutput.textContent='SpeechRecognition not supported in this browser.'
+  }
+  document.getElementById('startRec').onclick = ()=>{ if(!recog) return; recog.start(); recognizing=true; }
+  document.getElementById('stopRec').onclick = ()=>{ if(!recog) return; recog.stop(); recognizing=false; }
+  document.getElementById('speakFromSpeech').onclick = ()=>speak(speechOutput.textContent);
+  document.getElementById('speechToSignBtn').onclick = ()=>{
+    const txt = speechOutput.textContent||document.getElementById('typedText').value; showSignSequence(txt);
+  }
+
+  // --------- Text -> Sign (image-based) ----------
+  function loadSignImages(){
+    const area = document.getElementById('savedSignArea'); area.innerHTML='';
+    const db = JSON.parse(localStorage.getItem('sv_signimgs')||'{}');
+    for(const k of Object.keys(db)){
+      const img = document.createElement('img'); img.src=db[k]; img.alt=k; img.title=k; area.appendChild(img);
+    }
+  }
+  
+  document.getElementById('saveUpload').onclick = ()=>{
+    const f = document.getElementById('uploadSign').files[0]; const label = document.getElementById('uploadLabel').value.trim();
+    if(!f || !label){alert('choose file and enter label');return}
+    const reader = new FileReader(); reader.onload = ()=>{
+      const db = JSON.parse(localStorage.getItem('sv_signimgs')||'{}'); db[label]=reader.result; localStorage.setItem('sv_signimgs', JSON.stringify(db)); loadSignImages(); alert('saved');
+    }; reader.readAsDataURL(f);
+  }
+  
+  // Fixed function to show sign sequence
+  async function showSignSequence(text){
+    const container = document.getElementById('signSequence'); 
+    container.innerHTML = '';
+    
+    const db = JSON.parse(localStorage.getItem('sv_signimgs')||'{}');
+    const words = text.toUpperCase().split(' ');
+    const ms = parseInt(document.getElementById('delayMs').value) || 200;
+    
+    for(const w of words){
+      if (w.trim() === '') continue;
+      
+      // Create image element
+      const img = document.createElement('img');
+      img.alt = w;
+      
+      // Check if we have an image for this word
+      if(db[w]) {
+        img.src = db[w];
+      } else {
+        // Create a placeholder if no image is available
+        img.src = 'data:image/svg+xml;utf8,'+encodeURIComponent(
+          `<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'>
+            <rect width='100%' height='100%' rx='8' fill='rgba(255,255,255,0.1)'/>
+            <text x='50%' y='50%' font-size='14' text-anchor='middle' fill='white' dy='.35em'>${w}</text>
+          </svg>`
+        );
+      }
+      
+      container.appendChild(img);
+      
+      // Wait before showing next sign
+      await new Promise(r=>setTimeout(r, ms));
+    }
+  }
+  
+  document.getElementById('textToSignBtn').onclick = () => {
+    const text = document.getElementById('typedText').value;
+    if (!text.trim()) {
+      alert('Please enter some text first');
+      return;
+    }
+    showSignSequence(text);
+  };
+  
+  loadSignImages();
+
+  // --------- Export / Import / Reset ----------
+  document.getElementById('exportData').onclick = ()=>{
+    const data = { templates: JSON.parse(localStorage.getItem('sv_templates')||'{}'), signimgs: JSON.parse(localStorage.getItem('sv_signimgs')||'{}') };
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='sv_export.json'; a.click(); URL.revokeObjectURL(url);
+  }
+  document.getElementById('importData').onclick = ()=>{ document.getElementById('importFile').click(); }
+  document.getElementById('importFile').onchange = (e)=>{
+    const f = e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ try{ const data=JSON.parse(r.result); if(data.templates) localStorage.setItem('sv_templates', JSON.stringify(data.templates)); if(data.signimgs) localStorage.setItem('sv_signimgs', JSON.stringify(data.signimgs)); alert('imported'); loadTemplates(); loadSignImages(); }catch(err){alert('invalid file')}}; r.readAsText(f);
+  }
+  document.getElementById('resetAll').onclick = ()=>{ if(!confirm('Reset stored templates & sign images?')) return; localStorage.removeItem('sv_templates'); localStorage.removeItem('sv_signimgs'); loadTemplates(); loadSignImages(); }
+
+  // --------- Simple Template-based Gesture Classifier (KNN-ish) ----------
+  // We'll use MediaPipe Hands landmarks (21 points × 3) and transform them into a normalized feature vector (x,y distances normalized by hand bbox).
+  let camera=null; const video = document.getElementById('video'); const overlay = document.getElementById('overlay'); const overlayCtx = overlay.getContext('2d');
+  function landmarksToVector(landmarks){
+    if(!landmarks || landmarks.length===0) return null;
+    // compute bbox
+    let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+    for(const p of landmarks){ minx=Math.min(minx,p.x); miny=Math.min(miny,p.y); maxx=Math.max(maxx,p.x); maxy=Math.max(maxy,p.y); }
+    const w = maxx-minx || 1; const h = maxy-miny || 1; const cx = minx + w/2; const cy = miny + h/2;
+    const v = [];
+    for(const p of landmarks){ v.push((p.x-cx)/w); v.push((p.y-cy)/h); }
+    return v; // length 42
+  }
+  function saveTemplate(label, vec){
+    if(!vec) return;
+    const db = JSON.parse(localStorage.getItem('sv_templates')||'{}'); if(!db[label]) db[label]=[]; db[label].push(vec); localStorage.setItem('sv_templates', JSON.stringify(db)); loadTemplates();
+  }
+  function loadTemplates(){
+    const db = JSON.parse(localStorage.getItem('sv_templates')||'{}'); const list = document.getElementById('templateList'); list.innerHTML='';
+    for(const k of Object.keys(db)){
+      const div=document.createElement('div'); div.className='label-chip'; div.textContent = `${k} (${db[k].length})`; list.appendChild(div);
+    }
+  }
+  function classifyVector(vec){
+    const db = JSON.parse(localStorage.getItem('sv_templates')||'{}'); let best=null; let bestd=1e9;
+    for(const k of Object.keys(db)){
+      for(const tpl of db[k]){
+        let d=0; for(let i=0;i<vec.length;i++){ const diff=vec[i]-tpl[i]; d+=diff*diff; } d=Math.sqrt(d);
+        if(d<bestd){ bestd=d; best=k; }
+      }
+    }
+    // threshold heuristic
+    if(bestd < 0.9) return {label:best,dist:bestd};
+    return {label:null,dist:bestd};
+  }
+  document.getElementById('recordTemplate').onclick = ()=>{
+    const label = document.getElementById('templateLabel').value.trim().toUpperCase(); if(!label){alert('enter label');return}
+    if(!lastLandmarks){alert('no hand detected');return}
+    const vec = landmarksToVector(lastLandmarks); saveTemplate(label,vec); alert('saved sample for '+label);
+  }
+  document.getElementById('clearTemplates').onclick = ()=>{ if(!confirm('delete templates?')) return; localStorage.removeItem('sv_templates'); loadTemplates(); }
+  loadTemplates();
+
+  // --------- MediaPipe Hands setup ----------
+  let lastLandmarks = null; let classifyRunning=false; const detectedSign = document.getElementById('detectedSign');
+  
+  // Fixed: Properly initialize MediaPipe Hands
+  const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  
+  hands.setOptions({
+    selfieMode: true,
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  
+  hands.onResults((results) => {
+    // Set canvas dimensions to match video
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+    
+    // Clear the canvas
+    overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+    
+    // Draw camera feed on canvas for reference
+    overlayCtx.drawImage(results.image, 0, 0, overlay.width, overlay.height);
+    
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      const landmarks = results.multiHandLandmarks[0];
+      lastLandmarks = landmarks;
+      
+      // Draw hand landmarks and connections
+      drawConnectors(overlayCtx, landmarks, HAND_CONNECTIONS, {
+        color: '#00FF00',
+        lineWidth: 2
+      });
+      drawLandmarks(overlayCtx, landmarks, {
+        color: '#FF0000',
+        lineWidth: 1
+      });
+      
+      // Perform classification if enabled
+      if (classifyRunning) {
+        const vec = landmarksToVector(landmarks);
+        if (vec) {
+          const result = classifyVector(vec);
+          if (result.label) {
+            detectedSign.textContent = `${result.label} (${result.dist.toFixed(2)})`;
+          } else {
+            detectedSign.textContent = '—';
+          }
+        }
+      }
+    } else {
+      lastLandmarks = null;
+      if (classifyRunning) {
+        detectedSign.textContent = '—';
+      }
+    }
+  });
+
+  // Fixed: Proper camera initialization
+  document.getElementById('startCam').onclick = async () => {
+    if (camera) return;
+    
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480 }
+      });
+      
+      video.srcObject = stream;
+      
+      // Wait for video to be ready
+      video.onloadedmetadata = () => {
+        // Start processing frames
+        const processFrame = async () => {
+          if (video.paused || video.ended) return;
+          
+          await hands.send({ image: video });
+          requestAnimationFrame(processFrame);
+        };
+        
+        video.play();
+        processFrame();
+      };
+    } catch (err) {
+      console.error('Camera error:', err);
+      alert('Camera error: ' + err.message);
+    }
+  };
+
+  document.getElementById('stopCam').onclick = () => {
+    if (video.srcObject) {
+      const tracks = video.srcObject.getTracks();
+      tracks.forEach(track => track.stop());
+      video.srcObject = null;
+    }
+    camera = null;
+    overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+  };
+
+  document.getElementById('classifyToggle').onclick = (e) => {
+    classifyRunning = !classifyRunning;
+    e.currentTarget.textContent = classifyRunning ? 'Stop Auto-Classify' : 'Start Auto-Classify';
+  };
+  
+  document.getElementById('sayDetected').onclick = () => {
+    speak(detectedSign.textContent.replace(/\(.+\)/, ''));
+  };
+
+  // When user clicks a detected label we can auto-speak or show sign
+  detectedSign.onclick = () => {
+    const t = detectedSign.textContent.split(' ')[0];
+    if (t && t !== '—') speak(t);
+  };
+
+  // --------- Voice -> Sign chaining already covered: speechToSignBtn ----------
+
+  // --------- Initialization note for browser compatibility ----------
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert('Camera not available in this browser. Use Chrome/Edge/Brave.');
+  }
+  </script>
+</body>
+</html>
